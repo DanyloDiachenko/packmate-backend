@@ -23,9 +23,11 @@ public class GeminiClient
         string systemPrompt,
         string userMessage,
         double temperature = 0.4,
+        string? model = null,
         CancellationToken ct = default)
     {
-        var endpoint = $"models/{_settings.Model}:generateContent?key={_settings.ApiKey}";
+        var effectiveModel = model ?? _settings.Model;
+        var endpoint = $"models/{effectiveModel}:generateContent?key={_settings.ApiKey}";
 
         var payload = new
         {

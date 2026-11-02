@@ -5,6 +5,7 @@ EXPOSE 8080
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY ["UserService/UserService.csproj", "UserService/"]
+COPY ["ReadyRoam.Common/ReadyRoam.Common.csproj", "ReadyRoam.Common/"]
 RUN dotnet restore "UserService/UserService.csproj"
 COPY . .
 WORKDIR "/src/UserService"

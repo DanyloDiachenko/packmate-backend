@@ -1,3 +1,4 @@
+using ReadyRoam.Common.DTOs;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using TripItemsService.Data;
@@ -46,15 +47,7 @@ public static class TripItemEndpoints
                 .ThenBy(g => g.Key)
                 .Select(g => new TripSectionGroupResponse(
                     Section: g.Key,
-                    Items: g.Select(i => new TripItemResponse(
-                        i.Id,
-                        i.TripId,
-                        g.Key,
-                        i.Title,
-                        i.Quantity,
-                        i.IsTaken,
-                        i.Tag
-                    )).ToList()
+                    Items: g.Select(i => ToResponse(i) with { Section = g.Key }).ToList()
                 ))
                 .ToList();
 
@@ -118,17 +111,7 @@ public static class TripItemEndpoints
             db.TripItems.Add(item);
             await db.SaveChangesAsync(ct);
 
-            var response = new TripItemResponse(
-                item.Id,
-                item.TripId,
-                item.Section,
-                item.Title,
-                item.Quantity,
-                item.IsTaken,
-                item.Tag
-            );
-
-            return Results.Created($"/trip-items/{item.Id}", response);
+            return Results.Created($"/trip-items/{item.Id}", ToResponse(item));
         })
         .WithName("CreateTripItem")
         .WithSummary("Add a packing item to a trip")
@@ -193,7 +176,7 @@ public static class TripItemEndpoints
                 var resolved = ResolveTripSection(req.Section, existingSections);
                 if (!existingSections.Contains(resolved)) existingSections.Add(resolved);
 
-                newItems.Add(new TripItem
+                var item = new TripItem
                 {
                     TripId = tripId,
                     Section = resolved,
@@ -202,23 +185,21 @@ public static class TripItemEndpoints
                     Tag = req.Tag,
                     IsTaken = false,
                     CreatedAt = DateTime.UtcNow
-                });
+                };
+
+                if (req.WeightGrams.HasValue)
+                {
+                    item.WeightGrams = req.WeightGrams.Value;
+                    item.WeightSource = "user";
+                }
+
+                newItems.Add(item);
             }
 
             db.TripItems.AddRange(newItems);
             await db.SaveChangesAsync(ct);
 
-            var response = newItems.Select(i => new TripItemResponse(
-                i.Id,
-                i.TripId,
-                i.Section,
-                i.Title,
-                i.Quantity,
-                i.IsTaken,
-                i.Tag
-            )).ToList();
-
-            return Results.Ok(response);
+            return Results.Ok(newItems.Select(ToResponse).ToList());
         })
         .WithName("BulkCreateTripItems")
         .WithSummary("Bulk add items to a trip")
@@ -285,17 +266,16 @@ public static class TripItemEndpoints
             if (request.IsTaken.HasValue) item.IsTaken = request.IsTaken.Value;
             if (request.Tag != null) item.Tag = request.Tag;
 
-            await db.SaveChangesAsync(ct);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException)
+            {
+                return Results.Conflict(new ErrorResponse("The item was modified by another request. Please reload and try again."));
+            }
 
-            return Results.Ok(new TripItemResponse(
-                item.Id,
-                item.TripId,
-                item.Section,
-                item.Title,
-                item.Quantity,
-                item.IsTaken,
-                item.Tag
-            ));
+            return Results.Ok(ToResponse(item));
         })
         .WithName("UpdateTripItem")
         .WithSummary("Update a trip packing item")
@@ -303,6 +283,7 @@ public static class TripItemEndpoints
         .Produces<TripItemResponse>(StatusCodes.Status200OK)
         .ProducesValidationProblem()
         .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ErrorResponse>(StatusCodes.Status409Conflict)
         .ProducesProblem(StatusCodes.Status401Unauthorized)
         .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
 
@@ -337,6 +318,189 @@ public static class TripItemEndpoints
         .Produces(StatusCodes.Status204NoContent)
         .ProducesProblem(StatusCodes.Status401Unauthorized)
         .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
+
+        group.MapGet("/{tripId:guid}/luggage-stats", async (
+            Guid tripId,
+            TripItemsDbContext db,
+            CancellationToken ct
+        ) =>
+        {
+            var items = await db.TripItems
+                .Where(i => i.TripId == tripId)
+                .Select(i => new { i.LuggageId, i.WeightGrams, i.EstimatedWeightGrams })
+                .ToListAsync(ct);
+
+            var grouped = items.GroupBy(i => i.LuggageId);
+            var bagStats = new List<LuggageBagStatDto>();
+            var unassignedCount = 0;
+
+            foreach (var g in grouped)
+            {
+                if (g.Key is null)
+                {
+                    unassignedCount = g.Count();
+                    continue;
+                }
+
+                var knownWeightSum = g.Sum(i => (int?)(i.WeightGrams ?? i.EstimatedWeightGrams));
+                var unknownCount = g.Count(i => i.WeightGrams == null && i.EstimatedWeightGrams == null);
+
+                bagStats.Add(new LuggageBagStatDto(
+                    LuggageId: g.Key.Value,
+                    ItemCount: g.Count(),
+                    KnownWeightGrams: knownWeightSum,
+                    UnknownItemCount: unknownCount
+                ));
+            }
+
+            return Results.Ok(new TripLuggageStatsResponse(bagStats, unassignedCount));
+        })
+        .WithName("GetTripLuggageStats")
+        .WithSummary("Internal: luggage assignment and weight stats per bag")
+        .Produces<TripLuggageStatsResponse>(StatusCodes.Status200OK)
+        .ExcludeFromDescription();
+
+        group.MapPatch("/{itemId:guid}/luggage", async (
+            Guid itemId,
+            AssignLuggageRequest request,
+            TripItemsDbContext db,
+            IHttpClientFactory httpClientFactory,
+            HttpContext httpContext,
+            CancellationToken ct
+        ) =>
+        {
+            var item = await db.TripItems.FindAsync([itemId], ct);
+            if (item is null) return Results.NotFound(new ErrorResponse("Trip item not found"));
+
+            var isArchived = await CheckIfTripArchivedAsync(httpClientFactory, httpContext, item.TripId, ct);
+            if (isArchived)
+                return Results.BadRequest(new ErrorResponse("Cannot edit items in an archived trip. Please unarchive the trip first."));
+
+            item.LuggageId = request.LuggageId;
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(ToResponse(item));
+        })
+        .WithName("AssignItemToLuggage")
+        .WithSummary("Assign or unassign a trip item to a luggage bag")
+        .Produces<TripItemResponse>(StatusCodes.Status200OK)
+        .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
+
+        group.MapPatch("/{tripId:guid}/luggage/batch", async (
+            Guid tripId,
+            BatchAssignLuggageRequest request,
+            TripItemsDbContext db,
+            IHttpClientFactory httpClientFactory,
+            HttpContext httpContext,
+            CancellationToken ct
+        ) =>
+        {
+            if (request.ItemIds == null || request.ItemIds.Count == 0)
+                return Results.BadRequest(new ErrorResponse("ItemIds cannot be empty"));
+
+            var isArchived = await CheckIfTripArchivedAsync(httpClientFactory, httpContext, tripId, ct);
+            if (isArchived)
+                return Results.BadRequest(new ErrorResponse("Cannot edit items in an archived trip. Please unarchive the trip first."));
+
+            await db.TripItems
+                .Where(i => i.TripId == tripId && request.ItemIds.Contains(i.Id))
+                .ExecuteUpdateAsync(s => s.SetProperty(i => i.LuggageId, request.LuggageId), ct);
+
+            return Results.NoContent();
+        })
+        .WithName("BatchAssignItemsToLuggage")
+        .WithSummary("Batch assign or unassign trip items to a luggage bag")
+        .Produces(StatusCodes.Status204NoContent)
+        .Produces<ErrorResponse>(StatusCodes.Status400BadRequest);
+
+        group.MapPatch("/{itemId:guid}/weight", async (
+            Guid itemId,
+            SetWeightRequest request,
+            TripItemsDbContext db,
+            IHttpClientFactory httpClientFactory,
+            HttpContext httpContext,
+            CancellationToken ct
+        ) =>
+        {
+            var item = await db.TripItems.FindAsync([itemId], ct);
+            if (item is null) return Results.NotFound(new ErrorResponse("Trip item not found"));
+
+            var isArchived = await CheckIfTripArchivedAsync(httpClientFactory, httpContext, item.TripId, ct);
+            if (isArchived)
+                return Results.BadRequest(new ErrorResponse("Cannot edit items in an archived trip. Please unarchive the trip first."));
+
+            item.WeightGrams = request.WeightGrams;
+            item.WeightSource = request.WeightGrams.HasValue ? (request.Source ?? "user") : "unknown";
+            if (!request.WeightGrams.HasValue) item.WeightConfidence = null;
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(ToResponse(item));
+        })
+        .WithName("SetItemWeight")
+        .WithSummary("Set or reset the weight of a trip item")
+        .Produces<TripItemResponse>(StatusCodes.Status200OK)
+        .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
+
+        group.MapDelete("/{itemId:guid}/weight", async (
+            Guid itemId,
+            TripItemsDbContext db,
+            IHttpClientFactory httpClientFactory,
+            HttpContext httpContext,
+            CancellationToken ct
+        ) =>
+        {
+            var item = await db.TripItems.FindAsync([itemId], ct);
+            if (item is null) return Results.NotFound(new ErrorResponse("Trip item not found"));
+
+            var isArchived = await CheckIfTripArchivedAsync(httpClientFactory, httpContext, item.TripId, ct);
+            if (isArchived)
+                return Results.BadRequest(new ErrorResponse("Cannot edit items in an archived trip. Please unarchive the trip first."));
+
+            item.WeightGrams = null;
+            item.EstimatedWeightGrams = null;
+            item.WeightSource = "unknown";
+            item.WeightConfidence = null;
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(ToResponse(item));
+        })
+        .WithName("ResetItemWeight")
+        .WithSummary("Reset the weight of a trip item")
+        .Produces<TripItemResponse>(StatusCodes.Status200OK)
+        .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
+
+        group.MapDelete("/{tripId:guid}/luggage/{bagId:guid}", async (
+            Guid tripId,
+            Guid bagId,
+            TripItemsDbContext db,
+            CancellationToken ct
+        ) =>
+        {
+            await db.TripItems
+                .Where(i => i.TripId == tripId && i.LuggageId == bagId)
+                .ExecuteUpdateAsync(s => s.SetProperty(i => i.LuggageId, (Guid?)null), ct);
+            return Results.NoContent();
+        })
+        .WithName("UnassignBagItems")
+        .WithSummary("Internal: unassign all items assigned to a deleted bag")
+        .Produces(StatusCodes.Status204NoContent)
+        .ExcludeFromDescription();
+
+        group.MapDelete("/{tripId:guid}/luggage", async (
+            Guid tripId,
+            TripItemsDbContext db,
+            CancellationToken ct
+        ) =>
+        {
+            await db.TripItems
+                .Where(i => i.TripId == tripId && i.LuggageId != null)
+                .ExecuteUpdateAsync(s => s.SetProperty(i => i.LuggageId, (Guid?)null), ct);
+            return Results.NoContent();
+        })
+        .WithName("UnassignAllLuggage")
+        .WithSummary("Internal: unassign all luggage assignments for a trip")
+        .Produces(StatusCodes.Status204NoContent)
+        .ExcludeFromDescription();
 
         group.MapPost("/{tripId:guid}/sync", async (
             Guid tripId,
@@ -437,18 +601,9 @@ public static class TripItemEndpoints
             var allItems = await db.TripItems
                 .AsNoTracking()
                 .Where(i => i.TripId == tripId)
-                .Select(i => new TripItemResponse(
-                    i.Id,
-                    i.TripId,
-                    i.Section,
-                    i.Title,
-                    i.Quantity,
-                    i.IsTaken,
-                    i.Tag
-                ))
                 .ToListAsync(ct);
 
-            return Results.Ok(allItems);
+            return Results.Ok(allItems.Select(ToResponse).ToList());
         })
         .WithName("SyncTripItems")
         .WithSummary("Atomic sync of trip items")
@@ -459,6 +614,10 @@ public static class TripItemEndpoints
 
         return group;
     }
+
+    private static TripItemResponse ToResponse(TripItem i) => new(
+        i.Id, i.TripId, i.Section, i.Title, i.Quantity, i.IsTaken, i.Tag,
+        i.LuggageId, i.WeightGrams, i.EstimatedWeightGrams, i.WeightSource, i.WeightConfidence);
 
     public static string? GetCategoryKey(string? section)
     {

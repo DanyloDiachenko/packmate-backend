@@ -13,4 +13,11 @@ public class TripItem
     public bool IsTaken { get; set; } = false;
     public string? Tag { get; set; } = "important";
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    public Guid? StopId { get; set; }
+    public Guid? LuggageId { get; set; }
+    public int? WeightGrams { get; set; }
+    public int? EstimatedWeightGrams { get; set; }
+    public string WeightSource { get; set; } = "unknown";
+    public double? WeightConfidence { get; set; }
 }

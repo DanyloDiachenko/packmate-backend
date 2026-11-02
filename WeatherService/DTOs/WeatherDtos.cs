@@ -43,7 +43,6 @@ public record WeatherResponse
 
 
 
-public record ErrorResponse(string Message);
 
 public record DailyForecastItemDto(
     DateOnly Date,
@@ -60,6 +59,7 @@ public record DailyForecastItemDto(
 public record TripDailyForecastResponse(
     string City,
     string Country,
-    List<DailyForecastItemDto> Forecasts
+    List<DailyForecastItemDto> Forecasts,
+    DateTime FetchedAt
 );
 

@@ -5,6 +5,7 @@ EXPOSE 8080
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY ["TripService/TripService.csproj", "TripService/"]
+COPY ["ReadyRoam.Common/ReadyRoam.Common.csproj", "ReadyRoam.Common/"]
 RUN dotnet restore "TripService/TripService.csproj"
 COPY . .
 WORKDIR "/src/TripService"

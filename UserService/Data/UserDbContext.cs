@@ -21,8 +21,10 @@ public class UserDbContext : DbContext
             entity.Property(u => u.LastName).IsRequired().HasMaxLength(100);
             entity.Property(u => u.Email).IsRequired().HasMaxLength(256);
             entity.HasIndex(u => u.Email).IsUnique();
-            entity.Property(u => u.PasswordHash).IsRequired();
+            entity.Property(u => u.PasswordHash).IsRequired().HasDefaultValue(string.Empty);
             entity.Property(u => u.IsEmailConfirmed).HasDefaultValue(false).IsRequired();
+            entity.Property(u => u.GoogleId).HasMaxLength(128);
+            entity.HasIndex(u => u.GoogleId).IsUnique().HasFilter("\"GoogleId\" IS NOT NULL");
             entity.Property(u => u.CreatedAt).HasDefaultValueSql("NOW()");
         });
     }

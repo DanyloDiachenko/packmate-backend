@@ -2,6 +2,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 COPY ["PresetService/PresetService.csproj", "PresetService/"]
+COPY ["ReadyRoam.Common/ReadyRoam.Common.csproj", "ReadyRoam.Common/"]
 RUN dotnet restore "PresetService/PresetService.csproj"
 
 COPY . .

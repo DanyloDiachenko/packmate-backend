@@ -13,6 +13,7 @@ public static class WeatherRepackReconciler
         var proposals = new List<WeatherProposalDto>();
         foreach (var prop in output.Proposals ?? new())
         {
+            if (proposals.Count >= 4) break;
             var title = prop.Title?.Trim();
             if (string.IsNullOrWhiteSpace(title) || existing.Contains(title.ToLowerInvariant())) continue;
 

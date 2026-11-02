@@ -44,6 +44,8 @@ services:
       - Jwt__Issuer=${JWT_ISSUER}
       - Jwt__Audience=${JWT_AUDIENCE}
       - Services__MailService=http://mail-service:8080
+      - Services__AIService=http://ai-service:8080
+      - Google__ClientId=${GOOGLE_CLIENT_ID}
 
   trip-service:
     build:
@@ -100,14 +102,20 @@ services:
       dockerfile: AIService/Dockerfile
     container_name: packmate-ai-service
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
+      - ConnectionStrings__DefaultConnection=Host=postgres;Port=5432;Database=packmate_ai_db;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
       - AiSettings__BaseUrl=${AI_BASE_URL}
       - AiSettings__ApiKey=${AI_API_KEY}
       - AiSettings__Model=${AI_MODEL}
+      - AiSettings__HeavyModel=${AI_HEAVY_MODEL}
       - AiSettings__MaxRecommendations=${AI_MAX_RECOMMENDATIONS}
+      - QuotaSettings__DeviceSecret=${DEVICE_SECRET}
       - Services__TripService=http://trip-service:8080
       - Services__TripItemsService=http://trip-items-service:8080
-      - Jwt__Key=${JWT_KEY}
+      - Jwt__Key=${JWT_SECRET_KEY}
       - Jwt__Issuer=${JWT_ISSUER}
       - Jwt__Audience=${JWT_AUDIENCE}
 
@@ -151,6 +159,21 @@ services:
       - Jwt__Issuer=${JWT_ISSUER}
       - Jwt__Audience=${JWT_AUDIENCE}
 
+  feedback-service:
+    build:
+      context: .
+      dockerfile: FeedbackService/Dockerfile
+    container_name: packmate-feedback-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - ConnectionStrings__DefaultConnection=Host=postgres;Port=5432;Database=packmate_feedback_db;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      - Jwt__Key=${JWT_SECRET_KEY}
+      - Jwt__Issuer=${JWT_ISSUER}
+      - Jwt__Audience=${JWT_AUDIENCE}
+
   notification-service:
     build:
       context: .
@@ -165,6 +188,26 @@ services:
       - Jwt__Key=${JWT_SECRET_KEY}
       - Jwt__Issuer=${JWT_ISSUER}
       - Jwt__Audience=${JWT_AUDIENCE}
+
+  subscription-service:
+    build:
+      context: .
+      dockerfile: SubscriptionService/Dockerfile
+    container_name: packmate-subscription-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - ConnectionStrings__DefaultConnection=Host=postgres;Port=5432;Database=packmate_subscriptions_db;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      - Jwt__Key=${JWT_SECRET_KEY}
+      - Jwt__Issuer=${JWT_ISSUER}
+      - Jwt__Audience=${JWT_AUDIENCE}
+      - Apple__BundleId=${APPLE_BUNDLE_ID}
+      - Apple__KeyId=${APPLE_KEY_ID}
+      - Apple__IssuerId=${APPLE_ISSUER_ID}
+      - Apple__PrivateKey=${APPLE_PRIVATE_KEY}
+      - Apple__Environment=${APPLE_ENVIRONMENT}
 
   api-gateway:
     build:
@@ -183,7 +226,9 @@ services:
       - destination-service
       - mail-service
       - preset-service
+      - feedback-service
       - notification-service
+      - subscription-service
 
 
   pgadmin:

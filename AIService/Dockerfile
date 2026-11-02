@@ -5,6 +5,7 @@ EXPOSE 8080
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY ["AIService/AIService.csproj", "AIService/"]
+COPY ["ReadyRoam.Common/ReadyRoam.Common.csproj", "ReadyRoam.Common/"]
 RUN dotnet restore "AIService/AIService.csproj"
 COPY . .
 WORKDIR "/src/AIService"

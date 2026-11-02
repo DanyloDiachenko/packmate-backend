@@ -1,3 +1,4 @@
+using ReadyRoam.Common.DTOs;
 using System;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Builder;
@@ -7,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using TripService.Data;
 using TripService.DTOs;
 using TripService.Extensions;
+using ReadyRoam.Common.Extensions;
 using TripService.Services;
 
 namespace TripService.Endpoints;

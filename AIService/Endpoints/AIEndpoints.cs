@@ -1,5 +1,8 @@
+using ReadyRoam.Common.DTOs;
 using FluentValidation;
 using AIService.DTOs;
+using AIService.Entities;
+using AIService.Extensions;
 using AIService.Services;
 
 namespace AIService.Endpoints;
@@ -14,6 +17,9 @@ public static class AIEndpoints
             GenerateRecommendationsRequest request,
             IValidator<GenerateRecommendationsRequest> validator,
             IAIService aiService,
+            IQuotaService quotaService,
+            IDeviceTokenService deviceTokenService,
+            HttpContext httpContext,
             CancellationToken ct
         ) =>
         {
@@ -23,9 +29,15 @@ public static class AIEndpoints
                 return Results.ValidationProblem(validationResult.ToDictionary());
             }
 
+            var identity = IdentityExtensions.ResolveCallerIdentity(httpContext, deviceTokenService);
+            var quotaCheck = await quotaService.CheckQuotaAsync(identity.UserId, identity.DeviceId, identity.IsPro, AiFeature.Recommendations, ct);
+            if (!quotaCheck.Allowed)
+                return Results.Json(new QuotaErrorResponse(quotaCheck.Reason!), statusCode: StatusCodes.Status429TooManyRequests);
+
             try
             {
                 var result = await aiService.GenerateRecommendationsAsync(request, ct);
+                await quotaService.RecordUsageAsync(identity.UserId, identity.DeviceId, AiFeature.Recommendations, ct);
                 return Results.Ok(result);
             }
             catch (Exception ex)
@@ -42,12 +54,15 @@ public static class AIEndpoints
         .WithDescription("Generates categorized packing recommendations and tips based on destination, trip duration, trip type, season, weather conditions, and existing items.")
         .Produces<AIRecommendationResponse>(StatusCodes.Status200OK)
         .ProducesValidationProblem()
+        .Produces<QuotaErrorResponse>(StatusCodes.Status429TooManyRequests)
         .ProducesProblem(StatusCodes.Status502BadGateway);
 
         group.MapPost("/trip-generator", async (
             TripGeneratorRequest request,
             IValidator<TripGeneratorRequest> validator,
             IAIService aiService,
+            IQuotaService quotaService,
+            IDeviceTokenService deviceTokenService,
             IHttpClientFactory httpFactory,
             HttpContext httpContext,
             CancellationToken ct
@@ -58,6 +73,11 @@ public static class AIEndpoints
             {
                 return Results.ValidationProblem(validationResult.ToDictionary());
             }
+
+            var identity = IdentityExtensions.ResolveCallerIdentity(httpContext, deviceTokenService);
+            var quotaCheck = await quotaService.CheckQuotaAsync(identity.UserId, identity.DeviceId, identity.IsPro, AiFeature.TripGenerator, ct);
+            if (!quotaCheck.Allowed)
+                return Results.Json(new QuotaErrorResponse(quotaCheck.Reason!), statusCode: StatusCodes.Status429TooManyRequests);
 
             var existingTrips = new List<ExistingTripDateDto>();
             var authHeader = httpContext.Request.Headers.Authorization.ToString();
@@ -86,6 +106,7 @@ public static class AIEndpoints
             try
             {
                 var result = await aiService.GenerateTripAsync(request, existingTrips, ct);
+                await quotaService.RecordUsageAsync(identity.UserId, identity.DeviceId, AiFeature.TripGenerator, ct);
                 return Results.Ok(result);
             }
             catch (Exception ex)
@@ -102,12 +123,15 @@ public static class AIEndpoints
         .WithDescription("Analyzes user text, extracts or modifies destination, dates, trip types, and packing items. Accepts an optional existing skeleton to refine or update it iteratively.")
         .Produces<TripGeneratorResponse>(StatusCodes.Status200OK)
         .ProducesValidationProblem()
+        .Produces<QuotaErrorResponse>(StatusCodes.Status429TooManyRequests)
         .ProducesProblem(StatusCodes.Status502BadGateway);
 
         var handlePackingCopilot = async (
             AIPackingCopilotRequest request,
             IValidator<AIPackingCopilotRequest> validator,
             IAIService aiService,
+            IQuotaService quotaService,
+            IDeviceTokenService deviceTokenService,
             IHttpClientFactory httpFactory,
             HttpContext httpContext,
             CancellationToken ct
@@ -118,6 +142,11 @@ public static class AIEndpoints
             {
                 return Results.ValidationProblem(validationResult.ToDictionary());
             }
+
+            var identity = IdentityExtensions.ResolveCallerIdentity(httpContext, deviceTokenService);
+            var quotaCheck = await quotaService.CheckQuotaAsync(identity.UserId, identity.DeviceId, identity.IsPro, AiFeature.PackingCopilot, ct);
+            if (!quotaCheck.Allowed)
+                return Results.Json(new QuotaErrorResponse(quotaCheck.Reason!), statusCode: StatusCodes.Status429TooManyRequests);
 
             var authHeader = httpContext.Request.Headers.Authorization.ToString();
             var effectiveItems = request.ExistingItems ?? new List<CopilotExistingItemDto>();
@@ -182,6 +211,7 @@ public static class AIEndpoints
                 };
 
                 var result = await aiService.GeneratePackingCopilotDiffAsync(preparedRequest, ct);
+                await quotaService.RecordUsageAsync(identity.UserId, identity.DeviceId, AiFeature.PackingCopilot, ct);
                 return Results.Ok(result);
             }
             catch (Exception ex)
@@ -200,17 +230,27 @@ public static class AIEndpoints
             .WithDescription("Analyzes current packing list and returns a structured diff patch of additions, removals, and modifications without mutating the database.")
             .Produces<AIPackingCopilotResponse>(StatusCodes.Status200OK)
             .ProducesValidationProblem()
+            .Produces<QuotaErrorResponse>(StatusCodes.Status429TooManyRequests)
             .ProducesProblem(StatusCodes.Status502BadGateway);
 
         group.MapPost("/weather-repack", async (
             WeatherRepackRequestDto request,
             IAIService aiService,
+            IQuotaService quotaService,
+            IDeviceTokenService deviceTokenService,
+            HttpContext httpContext,
             CancellationToken ct
         ) =>
         {
+            var identity = IdentityExtensions.ResolveCallerIdentity(httpContext, deviceTokenService);
+            var quotaCheck = await quotaService.CheckQuotaAsync(identity.UserId, identity.DeviceId, identity.IsPro, AiFeature.WeatherRepack, ct);
+            if (!quotaCheck.Allowed)
+                return Results.Json(new QuotaErrorResponse(quotaCheck.Reason!), statusCode: StatusCodes.Status429TooManyRequests);
+
             try
             {
                 var result = await aiService.GenerateWeatherRepackDiffAsync(request, ct);
+                await quotaService.RecordUsageAsync(identity.UserId, identity.DeviceId, AiFeature.WeatherRepack, ct);
                 return Results.Ok(result);
             }
             catch (Exception ex)
@@ -226,7 +266,29 @@ public static class AIEndpoints
         .WithSummary("Generate weather-based packing adjustments")
         .WithDescription("Analyzes forecast deltas against existing trip items to suggest highlights, additions, and verified existing items.")
         .Produces<WeatherRepackResponseDto>(StatusCodes.Status200OK)
+        .Produces<QuotaErrorResponse>(StatusCodes.Status429TooManyRequests)
         .ProducesProblem(StatusCodes.Status502BadGateway);
+
+        group.MapGet("/quota", async (
+            IQuotaService quotaService,
+            IDeviceTokenService deviceTokenService,
+            HttpContext httpContext,
+            CancellationToken ct
+        ) =>
+        {
+            var identity = IdentityExtensions.ResolveCallerIdentity(httpContext, deviceTokenService);
+
+            if (identity.UserId == null && identity.DeviceId == null)
+                return Results.BadRequest(new QuotaErrorResponse("Authentication required. Provide a JWT token or X-Device-Token header."));
+
+            var info = await quotaService.GetQuotaInfoAsync(identity.UserId, identity.DeviceId, identity.IsPro, ct);
+            return Results.Ok(info);
+        })
+        .WithName("GetQuotaInfo")
+        .WithSummary("Get AI usage quota information")
+        .WithDescription("Returns current credit usage, limits, and remaining quota for the authenticated user or device.")
+        .Produces<QuotaInfoResponse>(StatusCodes.Status200OK)
+        .Produces<QuotaErrorResponse>(StatusCodes.Status400BadRequest);
 
         return group;
     }

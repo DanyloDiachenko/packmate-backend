@@ -1,6 +1,7 @@
 
 
 using TripService.DTOs;
+using TripService.Entities;
 using FluentValidation;
 
 namespace TripService.Validators;
@@ -9,23 +10,31 @@ public class CreateTripValidator : AbstractValidator<CreateTripRequest>
 {
     public CreateTripValidator()
     {
-        RuleFor(x => x.Destination).NotNull().WithMessage("Destination is required");
-        RuleFor(x => x.Destination.Country).NotEmpty().WithMessage("Country is required");
-        RuleFor(x => x.Destination.City).NotEmpty().WithMessage("City is required");
+        RuleFor(x => x.TripType)
+            .Must(TripTypes.IsValid).WithMessage("TripType must be 'single' or 'multi'");
 
-        RuleFor(x => x.DepartDate)
-        .NotNull().WithMessage("Depart date is required");
+        When(x => x.TripType != TripTypes.Multi, () =>
+        {
+            RuleFor(x => x.Destination).NotNull().WithMessage("Destination is required");
+            RuleFor(x => x.Destination!.Country).NotEmpty().WithMessage("Country is required");
+            RuleFor(x => x.Destination!.City).NotEmpty().WithMessage("City is required");
 
-        RuleFor(x => x.ReturnDate)
-        .NotNull().WithMessage("Return date is required")
-        .GreaterThanOrEqualTo(x => x.DepartDate)
-        .WithMessage("Return date must be greater than or equal to depart date");
+            RuleFor(x => x.DepartDate).NotNull().WithMessage("Depart date is required");
+            RuleFor(x => x.ReturnDate)
+                .NotNull().WithMessage("Return date is required")
+                .GreaterThanOrEqualTo(x => x.DepartDate)
+                .WithMessage("Return date must be greater than or equal to depart date");
+        });
 
-        RuleFor(x => x.Tags)
-        .NotNull().WithMessage("Tags are required");
+        When(x => x.TripType == TripTypes.Multi, () =>
+        {
+            RuleFor(x => x.Stops)
+                .NotNull().NotEmpty().WithMessage("Stops are required for multi-destination trips")
+                .Must(s => s == null || s.Count >= 2).WithMessage("Multi-destination trip requires at least 2 stops");
+        });
 
-        RuleForEach(x => x.Tags)
-        .MaximumLength(50).WithMessage("Each tag cannot exceed 50 characters");
+        RuleFor(x => x.Tags).NotNull().WithMessage("Tags are required");
+        RuleForEach(x => x.Tags).MaximumLength(50).WithMessage("Each tag cannot exceed 50 characters");
     }
 }
 

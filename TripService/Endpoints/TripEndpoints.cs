@@ -1,13 +1,16 @@
+using ReadyRoam.Common.DTOs;
 using Microsoft.AspNetCore.Mvc;
 using TripService.Data;
 using System.Security.Claims;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using TripService.Extensions;
+using ReadyRoam.Common.Extensions;
 using TripService.DTOs;
 using TripService.Entities;
 using TripService.Clients;
 using TripService.Services;
+using TripService.Infrastructure;
 
 namespace TripService.Endpoints;
 
@@ -33,6 +36,7 @@ public static class TripEndpoints
 
             var baseQuery = db.Trips
                 .AsNoTracking()
+                .Include(t => t.Stops)
                 .Where(t => t.UserId == userId);
 
             if (isArchived.HasValue)
@@ -42,7 +46,9 @@ public static class TripEndpoints
 
             var totalItems = await baseQuery.CountAsync(ct);
 
-            IQueryable<Trip> query = baseQuery.OrderBy(t => t.DepartDate);
+            IQueryable<Trip> query = isArchived == true
+                ? baseQuery.OrderByDescending(t => t.ReturnDate)
+                : baseQuery.OrderBy(t => t.DepartDate);
 
             var effectiveLimit = limit is > 0 ? limit.Value : (page is > 1 ? 20 : (int?)null);
 
@@ -78,7 +84,9 @@ public static class TripEndpoints
         ) =>
         {
             var userId = userClaims.GetUserId();
-            var trip = await db.Trips.FirstOrDefaultAsync(t => t.Id == id && t.UserId == userId, ct);
+            var trip = await db.Trips
+                .Include(t => t.Stops)
+                .FirstOrDefaultAsync(t => t.Id == id && t.UserId == userId, ct);
 
             if (trip == null)
             {
@@ -111,7 +119,35 @@ public static class TripEndpoints
 
             var userId = userClaims.GetUserId();
 
-            if (await conflictChecker.HasOverlapAsync(userId, request.DepartDate, request.ReturnDate))
+            var isMulti = request.TripType == TripTypes.Multi;
+
+            DateOnly effectiveDepartDate;
+            DateOnly effectiveReturnDate;
+            Destination effectiveDestination;
+
+            if (isMulti)
+            {
+                if (request.Stops == null || request.Stops.Count < 2)
+                    return Results.UnprocessableEntity(
+                        TripValidationError.For("stops", "Multi-destination trip requires at least 2 stops"));
+
+                effectiveDepartDate = request.Stops[0].ArrivalDate;
+                effectiveReturnDate = request.Stops[^1].DepartureDate;
+                effectiveDestination = request.Stops[0].Destination;
+            }
+            else
+            {
+                if (request.Destination == null)
+                    return Results.ValidationProblem(new Dictionary<string, string[]>
+                    {
+                        ["destination"] = ["Destination is required for single-destination trips"]
+                    });
+                effectiveDepartDate = request.DepartDate;
+                effectiveReturnDate = request.ReturnDate;
+                effectiveDestination = request.Destination;
+            }
+
+            if (await conflictChecker.HasOverlapAsync(userId, effectiveDepartDate, effectiveReturnDate))
             {
                 return Results.BadRequest(new ErrorResponse("Trip dates overlap with an existing trip. Multiple trips cannot cover the same date range."));
             }
@@ -119,15 +155,51 @@ public static class TripEndpoints
             var trip = new Trip
             {
                 UserId = userId,
-                Destination = request.Destination,
-                DepartDate = request.DepartDate,
-                ReturnDate = request.ReturnDate,
+                Destination = effectiveDestination,
+                DepartDate = effectiveDepartDate,
+                ReturnDate = effectiveReturnDate,
                 Tags = request.Tags ?? new List<string>(),
                 IsArchived = false,
+                TripType = isMulti ? TripTypes.Multi : TripTypes.Single,
+                Name = request.Name?.Trim(),
                 CreatedAt = DateTime.UtcNow
             };
 
             db.Trips.Add(trip);
+
+            if (isMulti)
+            {
+                var stops = request.Stops!.Select((s, idx) => new TripStop
+                {
+                    TripId = trip.Id,
+                    Position = idx,
+                    Destination = s.Destination,
+                    ArrivalDate = s.ArrivalDate,
+                    DepartureDate = s.DepartureDate,
+                    Tags = s.Tags ?? new List<string>(),
+                    CreatedAt = DateTime.UtcNow,
+                    UpdatedAt = DateTime.UtcNow
+                }).ToList();
+                db.TripStops.AddRange(stops);
+                trip.Stops = stops;
+            }
+
+            if (request.Luggage is { Count: > 0 })
+            {
+                trip.HasLuggageConfig = true;
+                var bags = request.Luggage.Select((l, idx) => new TripLuggage
+                {
+                    TripId = trip.Id,
+                    Type = l.Type,
+                    Name = string.IsNullOrWhiteSpace(l.Name) ? LuggageType.DefaultName(l.Type) : l.Name.Trim(),
+                    WeightLimitGrams = l.WeightLimitGrams,
+                    EmptyBagWeightGrams = l.EmptyBagWeightGrams,
+                    SortOrder = idx,
+                    CreatedAt = DateTime.UtcNow
+                }).ToList();
+                db.TripLuggages.AddRange(bags);
+            }
+
             await db.SaveChangesAsync();
 
             return Results.Created($"/trips/{trip.Id}", trip.ToResponse());
@@ -194,7 +266,7 @@ public static class TripEndpoints
             var trip = new Trip
             {
                 UserId = userId,
-                Destination = request.Destination,
+                Destination = request.Destination!,
                 DepartDate = request.DepartDate,
                 ReturnDate = request.ReturnDate,
                 Tags = request.Tags ?? new List<string>(),
@@ -213,7 +285,8 @@ public static class TripEndpoints
                         Section: i.Section,
                         Title: i.Title,
                         Quantity: i.Quantity > 0 ? i.Quantity : 1,
-                        Tag: i.Tag
+                        Tag: i.Tag,
+                        WeightGrams: i.WeightGrams
                     ))
                     .ToList();
 
@@ -278,6 +351,10 @@ public static class TripEndpoints
 
             if (request.DepartDate != default || request.ReturnDate != default)
             {
+                if (trip.TripType == TripTypes.Multi)
+                    return Results.UnprocessableEntity(
+                        new ErrorResponse("Dates of multi-destination trips are managed through stops. Use the stops endpoints to update individual stop dates."));
+
                 var targetDepart = request.DepartDate != default ? request.DepartDate : trip.DepartDate;
                 var targetReturn = request.ReturnDate != default ? request.ReturnDate : trip.ReturnDate;
 
@@ -292,6 +369,7 @@ public static class TripEndpoints
             if (request.ReturnDate != default) trip.ReturnDate = request.ReturnDate;
             if (request.Tags != null) trip.Tags = request.Tags;
             if (request.IsArchived.HasValue) trip.IsArchived = request.IsArchived.Value;
+            if (request.Name != null) trip.Name = request.Name.Trim();
             await db.SaveChangesAsync();
             return Results.Ok(trip.ToResponse());
         })

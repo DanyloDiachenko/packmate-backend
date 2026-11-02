@@ -8,5 +8,7 @@ public class User
     public string Email { get; set; } = string.Empty;
     public string PasswordHash { get; set; } = string.Empty;
     public bool IsEmailConfirmed { get; set; } = false;
+    public string? GoogleId { get; set; }
+    public bool IsPro { get; set; } = false;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

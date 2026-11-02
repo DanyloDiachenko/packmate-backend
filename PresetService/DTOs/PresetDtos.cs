@@ -5,7 +5,8 @@ public record PresetItemDto(
     string Section,
     string Title,
     int Quantity = 1,
-    string? Tag = null
+    string? Tag = null,
+    int? WeightGrams = null
 );
 
 public record CreatePresetRequest(
@@ -40,4 +41,3 @@ public record PresetSummaryResponse(
     DateTime? UpdatedAt
 );
 
-public record ErrorResponse(string Message);

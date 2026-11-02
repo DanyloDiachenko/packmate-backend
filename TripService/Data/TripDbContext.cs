@@ -12,6 +12,8 @@ public class TripDbContext : DbContext
     public DbSet<Trip> Trips => Set<Trip>();
     public DbSet<TripWeatherForecastCache> TripWeatherForecasts => Set<TripWeatherForecastCache>();
     public DbSet<TripWeatherImpact> TripWeatherImpacts => Set<TripWeatherImpact>();
+    public DbSet<TripLuggage> TripLuggages => Set<TripLuggage>();
+    public DbSet<TripStop> TripStops => Set<TripStop>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -31,6 +33,9 @@ public class TripDbContext : DbContext
             entity.Property(t => t.IsArchived).HasDefaultValue(false);
             entity.Property(t => t.HasWeatherImpact).HasDefaultValue(false);
             entity.Property(t => t.LastWeatherCheckAt);
+            entity.Property(t => t.HasLuggageConfig).HasDefaultValue(false);
+            entity.Property(t => t.TripType).HasMaxLength(16).HasDefaultValue(TripTypes.Single).IsRequired();
+            entity.Property(t => t.Name).HasMaxLength(100);
 
             entity.OwnsOne(t => t.Destination, destBuilder =>
             {
@@ -88,6 +93,55 @@ public class TripDbContext : DbContext
             entity.HasOne(i => i.Trip)
                 .WithMany()
                 .HasForeignKey(i => i.TripId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<TripStop>(entity =>
+        {
+            entity.ToTable("trip_stops");
+            entity.HasKey(s => s.Id);
+
+            entity.Property(s => s.TripId).IsRequired();
+            entity.Property(s => s.Position).IsRequired();
+            entity.Property(s => s.ArrivalDate).IsRequired();
+            entity.Property(s => s.DepartureDate).IsRequired();
+            entity.Property(s => s.HasWeatherImpact).HasDefaultValue(false);
+            entity.Property(s => s.WeatherToday).HasMaxLength(64);
+            entity.Property(s => s.CurrentSeason).HasMaxLength(32);
+            entity.Property(s => s.CreatedAt).HasDefaultValueSql("NOW()");
+            entity.Property(s => s.UpdatedAt).HasDefaultValueSql("NOW()");
+
+            entity.OwnsOne(s => s.Destination, d => d.ToJson());
+
+            entity.Property(s => s.Tags).HasColumnType("jsonb")
+                .HasConversion(
+                    v => System.Text.Json.JsonSerializer.Serialize(v, (System.Text.Json.JsonSerializerOptions?)null),
+                    v => System.Text.Json.JsonSerializer.Deserialize<List<string>>(v, (System.Text.Json.JsonSerializerOptions?)null) ?? new List<string>()
+                );
+
+            entity.HasIndex(s => new { s.TripId, s.Position }).IsUnique();
+
+            entity.HasOne(s => s.Trip)
+                .WithMany(t => t.Stops)
+                .HasForeignKey(s => s.TripId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<TripLuggage>(entity =>
+        {
+            entity.ToTable("trip_luggage");
+            entity.HasKey(l => l.Id);
+
+            entity.Property(l => l.TripId).IsRequired();
+            entity.Property(l => l.Type).HasMaxLength(32).IsRequired();
+            entity.Property(l => l.Name).HasMaxLength(100).IsRequired();
+            entity.Property(l => l.SortOrder).HasDefaultValue(0);
+            entity.Property(l => l.CreatedAt).HasDefaultValueSql("NOW()");
+
+            entity.HasIndex(l => l.TripId);
+
+            entity.HasOne(l => l.Trip)
+                .WithMany()
+                .HasForeignKey(l => l.TripId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
     }

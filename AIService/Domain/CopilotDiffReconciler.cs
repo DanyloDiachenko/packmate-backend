@@ -45,6 +45,10 @@ public static class CopilotDiffReconciler
         );
     }
 
+    private const int MaxAdditions = 8;
+    private const int MaxRemovals = 5;
+    private const int MaxModifications = 5;
+
     private static List<CopilotAdditionDto> BuildAdditions(
         List<GeminiAdditionDto>? raw,
         HashSet<string> existingTitles,
@@ -53,6 +57,7 @@ public static class CopilotDiffReconciler
         var result = new List<CopilotAdditionDto>();
         foreach (var item in raw ?? new())
         {
+            if (result.Count >= MaxAdditions) break;
             var title = item.Title?.Trim();
             if (string.IsNullOrWhiteSpace(title) || !existingTitles.Add(title.ToLowerInvariant())) continue;
 
@@ -78,6 +83,7 @@ public static class CopilotDiffReconciler
         var processed = new HashSet<Guid>();
         foreach (var item in raw ?? new())
         {
+            if (result.Count >= MaxRemovals) break;
             var matched = ResolveItem(item.ItemId, item.Title, byId, byTitle);
             if (matched == null || !processed.Add(matched.Id)) continue;
             if (matched.IsPacked && !promptMentionsRemove) continue;
@@ -102,6 +108,7 @@ public static class CopilotDiffReconciler
         var processed = new HashSet<Guid>();
         foreach (var item in raw ?? new())
         {
+            if (result.Count >= MaxModifications) break;
             var matched = ResolveItem(item.ItemId, item.Title, byId, byTitle);
             if (matched == null || !processed.Add(matched.Id)) continue;
 

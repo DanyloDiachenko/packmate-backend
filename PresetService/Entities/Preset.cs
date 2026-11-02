@@ -9,6 +9,7 @@ public class PresetItem
     public string Title { get; set; } = string.Empty;
     public int Quantity { get; set; } = 1;
     public string? Tag { get; set; }
+    public int? WeightGrams { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 

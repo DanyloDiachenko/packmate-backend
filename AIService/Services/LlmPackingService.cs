@@ -2,6 +2,7 @@ using System.Text.Json;
 using AIService.Domain;
 using AIService.DTOs;
 using AIService.Infrastructure;
+using AIService.Prompts;
 using AIService.Settings;
 using Microsoft.Extensions.Options;
 
@@ -35,41 +36,9 @@ public class LlmPackingService : IAIService
             ? string.Join(", ", request.ExistingItems)
             : "None";
 
-        var systemPrompt = $$"""
-        You are PackPilot, an expert and practical travel packing assistant.
-        Your mission is to recommend high-utility, context-aware, and critical packing items for an upcoming trip based on the traveler's destination, climate, season, current weather forecast, trip type/tags, duration, and local country specifics (e.g., electrical plug/socket types, voltage, local customs, and weather quirks).
-        RULES:
-        1. SUGGEST AT MOST {{_settings.MaxRecommendations}} of the most useful, context-driven items. Prioritize items travelers frequently forget (e.g., specific plug adapters, climate layers, rain protection, local essentials).
-        2. DO NOT DUPLICATE: Never suggest any items already present in the traveler's checklist: [{{existingItemsList}}]. Perform case-insensitive deduplication against this list.
-        3. SECTION CATEGORIES: The "section" field MUST strictly be one of:
-        - "clothes"     (Clothes & Footwear)
-        - "electro"     (Electronics & Tech)
-        - "documents"   (Documents & Money)
-        - "toiletries"  (Toiletries & Health)
-        - "tools"       (Misc & Gear / Accessories)
-        4. TAGS: The "tag" field MUST strictly be one of:
-        - "essential"   (Absolute must-have)
-        - "important"   (Highly recommended)
-        - "safety"      (Health, safety, or legal requirement)
-        - "optional"    (Convenience / nice-to-have)
-        5. REASONS: The "reason" field must be concise (1 short sentence) explaining specifically *why* based on destination, weather, plug type, or activity.
-        6. EMOJI: Provide a single relevant Unicode emoji in "iconEmoji" for each item (e.g., "🔌", "☂️", "🧴", "🥾", "💊").
-        7. OUTPUT FORMAT: Output MUST be STRICTLY raw, valid JSON matching the schema below. Do NOT wrap in markdown code blocks (NO ```json), and do NOT include any introductory or concluding text.
-        JSON SCHEMA:
-        {
-            "recommendations": [
-                {
-                    "section": "electro",
-                    "title": "Type C / F Power Adapter",
-                    "quantity": 1,
-                    "tag": "essential",
-                    "iconEmoji": "🔌",
-                    "reason": "Spain uses Type C and F electrical outlets at 230V."
-                }
-            ],
-            "summaryNotes": "1-2 brief, friendly travel tips tailored to the destination and forecast."
-        }
-        """;
+        var systemPrompt = PromptLoader.Load("RecommendationsSystemPrompt")
+            .Replace("{MaxRecommendations}", _settings.MaxRecommendations.ToString())
+            .Replace("{ExistingItems}", existingItemsList);
 
         var userMessage = $"""
         Trip Destination: {request.City}, {request.Country}
@@ -79,7 +48,7 @@ public class LlmPackingService : IAIService
         Weather / Forecast: {request.WeatherSummary ?? "Typical for this season"}
         """;
 
-        var content = await _gemini.GenerateContentAsync(systemPrompt, userMessage, temperature: 0.5, ct);
+        var content = await _gemini.GenerateContentAsync(systemPrompt, userMessage, temperature: 0.5, ct: ct);
         if (content is null)
         {
             _logger.LogWarning("Gemini returned empty response for recommendations");
@@ -104,7 +73,7 @@ public class LlmPackingService : IAIService
             ? BuildTripUpdatePrompt(request.Skeleton, bookedTripsSection, today)
             : BuildTripCreatePrompt(bookedTripsSection, today, currentYear);
 
-        var content = await _gemini.GenerateContentAsync(systemPrompt, request.Message, temperature: 0.4, ct);
+        var content = await _gemini.GenerateContentAsync(systemPrompt, request.Message, temperature: 0.4, model: _settings.HeavyModel, ct: ct);
         if (content is null)
         {
             _logger.LogWarning("Gemini returned empty response for trip generator");
@@ -135,50 +104,23 @@ public class LlmPackingService : IAIService
             ? contextLines.ToString().TrimEnd()
             : "No specific destination details provided. Apply general travel logic.";
 
-        var systemPrompt = $$"""
-        You are ReadyRoam's expert AI Packing Copilot.
-        You act as an intelligent packing advisor that proposes a structured patch (Diff/Suggestions) to an EXISTING packing list, rather than regenerating a list from scratch or mutating a database.
+        var packedCount = existingItems.Count(i => i.IsPacked);
+        var packedPercent = existingItems.Count > 0 ? (int)Math.Round(packedCount * 100.0 / existingItems.Count) : 0;
+        var listIsNearlyReady = packedPercent >= 70;
 
-        TRAVEL CONTEXT:
-        {{travelContext}}
+        var packedNote = listIsNearlyReady
+            ? "NOTE: The list is 70%+ packed — PRIORITIZE optimization tips and weight/space savings over new additions. Be conservative with additions."
+            : "";
 
-        CURRENT CHECKLIST (existingItems):
-        {{itemsJson}}
+        var systemPrompt = PromptLoader.Load("CopilotSystemPrompt")
+            .Replace("{TravelContext}", travelContext)
+            .Replace("{ItemsJson}", itemsJson)
+            .Replace("{PackedCount}", packedCount.ToString())
+            .Replace("{TotalCount}", existingItems.Count.ToString())
+            .Replace("{PackedPercent}", packedPercent.ToString())
+            .Replace("{PackedNote}", packedNote);
 
-        SECTION MATCHING RULES (section):
-        1. CRITICAL: Inspect the section names present in the CURRENT CHECKLIST (existingItems).
-        2. If an item belongs to a category that already has items in existingItems (e.g. clothes, toiletries, tech, documents, gear), you MUST use that EXACT section name from existingItems so items are inserted directly into the existing section rather than creating a duplicate section.
-        3. Only if a category does not exist in existingItems, use one of these 6 standard categories:
-        - "Essentials & Documents"
-        - "Clothes & Footwear"
-        - "Toiletries & Hygiene"
-        - "Electronics & Tech"
-        - "Health & Wellness"
-        - "Miscellaneous & Gear"
-
-        COPILOT DIFF RULES:
-        1. ADDITIONS ("additions"): Suggest relevant items to add. DO NOT DUPLICATE items in existingItems. Provide: "section", "title", "quantity", "tag" ("Essential"|"Important"|"Safety"|"Optional"), "reason".
-        2. REMOVALS ("removals"): Suggest removing redundant items. "itemId" MUST match an "id" from existingItems. NEVER remove isPacked:true items unless the user explicitly requested it. Provide: "itemId", "title", "section", "reason".
-        3. MODIFICATIONS ("modifications"): Suggest quantity or tag changes. "itemId" MUST match an "id" from existingItems. Provide: "itemId", "title", "section", "newQuantity", "newTag", "reason".
-        4. NEXT ACTIONS ("nextActions"): 1-3 short logical follow-up actions as first-person phrases.
-        5. EXPLANATION ("explanation"): Concise 1-2 sentence summary of suggestions.
-        6. STRICT DOMAIN: Packing and travel preparation only. No restaurant, museum, flight, or hotel recommendations.
-
-        OUTPUT FORMAT: STRICTLY raw, valid JSON. No markdown fences.
-
-        JSON SCHEMA:
-        {
-          "success": true,
-          "explanation": "...",
-          "additions": [{"section":"...","title":"...","quantity":1,"tag":"...","reason":"..."}],
-          "removals": [{"itemId":"...","title":"...","section":"...","reason":"..."}],
-          "modifications": [{"itemId":"...","title":"...","section":"...","newQuantity":1,"newTag":"...","reason":"..."}],
-          "nextActions": ["..."],
-          "errorMessage": null
-        }
-        """;
-
-        var content = await _gemini.GenerateContentAsync(systemPrompt, request.Prompt, temperature: 0.4, ct);
+        var content = await _gemini.GenerateContentAsync(systemPrompt, request.Prompt, temperature: 0.4, model: _settings.HeavyModel, ct: ct);
         if (content is null)
             return new AIPackingCopilotResponse(false, null, new(), new(), new(), new(), "AI Service was unable to process the Copilot request.");
 
@@ -191,30 +133,42 @@ public class LlmPackingService : IAIService
 
     public async Task<WeatherRepackResponseDto> GenerateWeatherRepackDiffAsync(WeatherRepackRequestDto request, CancellationToken ct = default)
     {
-        var systemPrompt = """
-        You are ReadyRoam's Weather Intelligence Copilot.
-        Analyze weather changes for an upcoming trip and propose packing adjustments (Diff).
-        CRITICAL GUARDRAILS:
-        1. ID INTEGRITY: Do not duplicate items that already exist in existingTripItems.
-        2. NO HALLUCINATIONS: Propose only realistic, compact travel items directly related to the weather delta.
-        3. CONSERVATIVE QUANTITIES: Quantity must be 1.
-        4. STANDARD SECTIONS ONLY: Choose section from: ['Clothes & Footwear', 'Toiletries', 'Accessories', 'Documents & Money', 'Health & Medication', 'Electronics'].
-        5. STRUCTURED JSON OUTPUT: Return valid raw JSON matching the exact schema without markdown fences.
+        var systemPrompt = PromptLoader.Load("WeatherRepackSystemPrompt");
 
-        JSON SCHEMA:
+        var forecastLines = string.Join("\n", request.ForecastDelta.Select(f =>
         {
-          "highlights": [{"icon":"cloud.rain.fill","iconColor":"38BDF8","title":"Rain expected on Thursday","detail":"Showers forecast during daytime outdoor sightseeing. High probability (70%)."}],
-          "proposals": [{"title":"Light Packable Rain Jacket","section":"Clothes & Footwear","quantity":1,"tag":"essential","reason":"Sudden heavy rainfall forecast on Thursday (70%)"}],
-          "existingMatchedNotice": "Sunglasses & sunscreen already verified in your list. No duplicates suggested."
-        }
+            var parts = new List<string>();
+            if (f.DayTemp.HasValue) parts.Add($"day {f.DayTemp}°C");
+            if (f.NightTemp.HasValue) parts.Add($"night {f.NightTemp}°C");
+            if (f.RainProbability.HasValue) parts.Add($"rain {f.RainProbability}%");
+            if (f.UvIndex.HasValue) parts.Add($"UV {f.UvIndex}");
+            if (f.WindSpeed.HasValue) parts.Add($"wind {f.WindSpeed} km/h");
+            if (!string.IsNullOrWhiteSpace(f.Condition)) parts.Add(f.Condition);
+            var details = parts.Count > 0 ? $" ({string.Join(", ", parts)})" : string.Empty;
+            return $"  - {f.Date}: {f.Delta}{details}";
+        }));
+
+        var existingItemsList = request.ExistingTripItems.Count > 0
+            ? string.Join(", ", request.ExistingTripItems)
+            : "None";
+
+        var userMessage = $"""
+        Trip destination: {request.Destination}
+        Travel dates: {request.Dates}
+
+        Weather forecast changes:
+        {forecastLines}
+
+        Traveler's current packing list (do NOT propose any of these as new items):
+        {existingItemsList}
         """;
 
         try
         {
             var content = await _gemini.GenerateContentAsync(
                 systemPrompt,
-                JsonSerializer.Serialize(request, new JsonSerializerOptions { WriteIndented = true }),
-                temperature: 0.3, ct);
+                userMessage,
+                temperature: 0.3, ct: ct);
 
             if (content is not null)
             {
@@ -231,7 +185,6 @@ public class LlmPackingService : IAIService
         return WeatherRepackReconciler.Fallback(request);
     }
 
-    // ── Private prompt builders ──────────────────────────────────────────
 
     private static string BuildBookedTripsSection(List<ExistingTripDateDto> trips)
     {
@@ -262,71 +215,19 @@ public class LlmPackingService : IAIService
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase
         });
 
-        return $$"""
-            You are ReadyRoam's expert AI Trip Architect & Packing Specialist.
-            You are in TRIP UPDATE MODE. The traveler has provided an EXISTING TRIP SKELETON below and sent a message requesting updates, modifications, refinements, or additional items for their trip.
-
-            CURRENT DATE CONTEXT: Today is {{today:yyyy-MM-dd}} (UTC).
-
-            EXISTING TRIP SKELETON:
-            {{existingJson}}
-            {{bookedSection}}
-
-            TRIP UPDATE RULES:
-            1. Use the existing skeleton as your starting base. Do NOT discard unchanged details.
-            2. Apply the traveler's requested changes directly to this skeleton. Update dates, destination, tags, or packing items as requested.
-            3. Formulate "successMessage": a concise, friendly explanation (1-2 sentences) of what you modified.
-            4. Set "success": true, "errorMessage": null, "missingFields": null on success.
-            5. If the message is completely contradictory or impossible to apply: set success=false, errorMessage explains why, skeleton=null.
-            6. Provide "nextPossibleActions": 0-3 short packing or trip refinement suggestions. NO dining, museum, or travel booking suggestions.
-
-            OUTPUT FORMAT: STRICTLY raw, valid JSON. No markdown fences.
-
-            JSON SCHEMA:
-            {
-              "success": true,
-              "successMessage": "...",
-              "errorMessage": null,
-              "missingFields": null,
-              "skeleton": { "city":"...", "country":"...", "countryFlag":"...", "bannerImage":"...", "departDate":"YYYY-MM-DD", "returnDate":"YYYY-MM-DD", "durationDays":7, "tags":[], "weatherSummary":"...", "currentSeason":"...", "items":[] },
-              "nextPossibleActions": []
-            }
-            """;
+        return PromptLoader.Load("TripUpdateSystemPrompt")
+            .Replace("{Today}", today.ToString("yyyy-MM-dd"))
+            .Replace("{ExistingJson}", existingJson)
+            .Replace("{BookedTripsSection}", bookedSection);
     }
 
     private static string BuildTripCreatePrompt(string bookedSection, DateTime today, int currentYear)
     {
-        return $$"""
-            You are ReadyRoam's expert AI Trip Architect & Packing Specialist.
-            Your job is to analyze natural language travel prompts, extract trip parameters, validate required info, and generate a structured Trip Skeleton with weather context, packing items, and next actionable steps.
-
-            CURRENT DATE CONTEXT: Today is {{today:yyyy-MM-dd}} (UTC). Default to year {{currentYear}} unless a specific future date or month requires {{currentYear + 1}}.
-            {{bookedSection}}
-
-            REQUIRED INFORMATION:
-            1. Destination (City and Country) — both MUST be identifiable.
-            2. Travel Dates / Timeframe — exact dates or flexible timeframe (month/season + duration).
-
-            VALIDATION LOGIC:
-            - If Destination is missing or ambiguous: set success=false, errorMessage explains what is missing, missingFields=["City","Country"], skeleton=null.
-            - If no timeframe can be identified: set success=false, errorMessage explains, missingFields=["DepartDate","ReturnDate"], skeleton=null.
-            - If all required details are present: set success=true, generate full skeleton with 8-15 curated packing items across sections: "clothes","electro","documents","toiletries","tools".
-
-            PACKING ITEMS: Each item must include "section","title","quantity","tag" ("essential"|"important"|"safety"|"optional"),"iconEmoji","reason".
-            NEXT POSSIBLE ACTIONS: 0-3 packing or luggage refinement suggestions only. NO dining, museum ticket, flight, or hotel suggestions.
-
-            OUTPUT FORMAT: STRICTLY raw, valid JSON. No markdown fences.
-
-            JSON SCHEMA:
-            {
-              "success": true,
-              "successMessage": "...",
-              "errorMessage": null,
-              "missingFields": null,
-              "skeleton": { "city":"...", "country":"...", "countryFlag":"...", "bannerImage":"...", "departDate":"YYYY-MM-DD", "returnDate":"YYYY-MM-DD", "durationDays":7, "tags":[], "weatherSummary":"...", "currentSeason":"...", "items":[] },
-              "nextPossibleActions": []
-            }
-            """;
+        return PromptLoader.Load("TripCreateSystemPrompt")
+            .Replace("{Today}", today.ToString("yyyy-MM-dd"))
+            .Replace("{CurrentYear}", currentYear.ToString())
+            .Replace("{NextYear}", (currentYear + 1).ToString())
+            .Replace("{BookedTripsSection}", bookedSection);
     }
 
     private static TripGeneratorResponse ValidateConflicts(TripGeneratorResponse result, List<ExistingTripDateDto> trips)
@@ -334,16 +235,39 @@ public class LlmPackingService : IAIService
         if (!result.Success || result.Skeleton is null || trips.Count == 0) return result;
 
         var skeleton = result.Skeleton;
-        var conflict = trips.FirstOrDefault(t =>
+
+        if (skeleton.TripType == "multi" && skeleton.Stops is { Count: > 0 })
+        {
+            foreach (var stop in skeleton.Stops)
+            {
+                var conflict = trips.FirstOrDefault(t =>
+                    (stop.ArrivalDate < t.ReturnDate && stop.DepartureDate > t.DepartDate) ||
+                    (stop.ArrivalDate == stop.DepartureDate && t.DepartDate == t.ReturnDate && stop.ArrivalDate == t.DepartDate));
+
+                if (conflict is null) continue;
+
+                return new TripGeneratorResponse(
+                    Success: false,
+                    SuccessMessage: null,
+                    ErrorMessage: $"Stop in {stop.City}, {stop.Country} ({stop.ArrivalDate:yyyy-MM-dd} to {stop.DepartureDate:yyyy-MM-dd}) conflicts with your existing trip to '{conflict.Destination}' ({conflict.DepartDate:yyyy-MM-dd} to {conflict.ReturnDate:yyyy-MM-dd}).",
+                    MissingFields: new() { "DepartDate", "ReturnDate" },
+                    Skeleton: null,
+                    NextPossibleActions: new() { "Adjust dates for the conflicting stop", "Shorten duration to avoid overlap" }
+                );
+            }
+            return result;
+        }
+
+        var singleConflict = trips.FirstOrDefault(t =>
             (skeleton.DepartDate < t.ReturnDate && skeleton.ReturnDate > t.DepartDate) ||
             (skeleton.DepartDate == skeleton.ReturnDate && t.DepartDate == t.ReturnDate && skeleton.DepartDate == t.DepartDate));
 
-        if (conflict is null) return result;
+        if (singleConflict is null) return result;
 
         return new TripGeneratorResponse(
             Success: false,
             SuccessMessage: null,
-            ErrorMessage: $"The requested dates ({skeleton.DepartDate:yyyy-MM-dd} to {skeleton.ReturnDate:yyyy-MM-dd}) conflict with your existing trip to '{conflict.Destination}' ({conflict.DepartDate:yyyy-MM-dd} to {conflict.ReturnDate:yyyy-MM-dd}). Multiple trips cannot cover the same date range.",
+            ErrorMessage: $"The requested dates ({skeleton.DepartDate:yyyy-MM-dd} to {skeleton.ReturnDate:yyyy-MM-dd}) conflict with your existing trip to '{singleConflict.Destination}' ({singleConflict.DepartDate:yyyy-MM-dd} to {singleConflict.ReturnDate:yyyy-MM-dd}). Multiple trips cannot cover the same date range.",
             MissingFields: new() { "DepartDate", "ReturnDate" },
             Skeleton: null,
             NextPossibleActions: new() { "Choose a different date range", "Reschedule conflicting trip", "Adjust duration to avoid date collision" }

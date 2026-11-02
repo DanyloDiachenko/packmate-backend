@@ -1,3 +1,4 @@
+using ReadyRoam.Common.DTOs;
 using System;
 using System.Linq;
 using System.Security.Claims;
@@ -9,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 using NotificationService.Data;
 using NotificationService.DTOs;
 using NotificationService.Entities;
-using NotificationService.Extensions;
+using ReadyRoam.Common.Extensions;
 using NotificationService.Services;
 
 namespace NotificationService.Endpoints;

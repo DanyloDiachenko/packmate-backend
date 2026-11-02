@@ -48,6 +48,20 @@ public record TripGeneratorResponse(
     List<string>? NextPossibleActions
 );
 
+public record TripStopSkeletonDto(
+    int Position,
+    string City,
+    string Country,
+    string? CountryFlag,
+    string? BannerImage,
+    DateOnly ArrivalDate,
+    DateOnly DepartureDate,
+    int DurationDays,
+    List<string>? Tags,
+    string? WeatherSummary,
+    string? CurrentSeason
+);
+
 public record TripSkeletonDto(
     string City,
     string Country,
@@ -60,7 +74,10 @@ public record TripSkeletonDto(
     string? WeatherSummary,
     string? CurrentSeason,
     List<RecommendationItemDto>? Items,
-    Guid? TripId = null
+    Guid? TripId = null,
+    string? TripType = "single",
+    string? Name = null,
+    List<TripStopSkeletonDto>? Stops = null
 );
 
 public record TripServiceDestinationDto(

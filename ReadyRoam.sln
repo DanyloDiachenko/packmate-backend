@@ -25,6 +25,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ReadyRoam.UnitTests", "Read
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NotificationService", "NotificationService\NotificationService.csproj", "{5602BA16-D096-4889-8C61-E24B1C14EA94}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ReadyRoam.E2ETests", "ReadyRoam.E2ETests\ReadyRoam.E2ETests.csproj", "{B0579BE4-6E2B-48E4-8F2E-A21E14249B32}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -167,6 +169,18 @@ Global
 		{5602BA16-D096-4889-8C61-E24B1C14EA94}.Release|x64.Build.0 = Release|Any CPU
 		{5602BA16-D096-4889-8C61-E24B1C14EA94}.Release|x86.ActiveCfg = Release|Any CPU
 		{5602BA16-D096-4889-8C61-E24B1C14EA94}.Release|x86.Build.0 = Release|Any CPU
+		{B0579BE4-6E2B-48E4-8F2E-A21E14249B32}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B0579BE4-6E2B-48E4-8F2E-A21E14249B32}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B0579BE4-6E2B-48E4-8F2E-A21E14249B32}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B0579BE4-6E2B-48E4-8F2E-A21E14249B32}.Debug|x64.Build.0 = Debug|Any CPU
+		{B0579BE4-6E2B-48E4-8F2E-A21E14249B32}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{B0579BE4-6E2B-48E4-8F2E-A21E14249B32}.Debug|x86.Build.0 = Debug|Any CPU
+		{B0579BE4-6E2B-48E4-8F2E-A21E14249B32}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B0579BE4-6E2B-48E4-8F2E-A21E14249B32}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B0579BE4-6E2B-48E4-8F2E-A21E14249B32}.Release|x64.ActiveCfg = Release|Any CPU
+		{B0579BE4-6E2B-48E4-8F2E-A21E14249B32}.Release|x64.Build.0 = Release|Any CPU
+		{B0579BE4-6E2B-48E4-8F2E-A21E14249B32}.Release|x86.ActiveCfg = Release|Any CPU
+		{B0579BE4-6E2B-48E4-8F2E-A21E14249B32}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

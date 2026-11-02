@@ -1,10 +1,11 @@
+using ReadyRoam.Common.DTOs;
 using System.Security.Claims;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using PresetService.Data;
 using PresetService.DTOs;
 using PresetService.Entities;
-using PresetService.Extensions;
+using ReadyRoam.Common.Extensions;
 
 namespace PresetService.Endpoints;
 
@@ -126,7 +127,8 @@ public static class PresetEndpoints
                         Section = cleanSection,
                         Title = itemDto.Title.Trim(),
                         Quantity = itemDto.Quantity > 0 ? itemDto.Quantity : 1,
-                        Tag = itemDto.Tag?.Trim()
+                        Tag = itemDto.Tag?.Trim(),
+                        WeightGrams = itemDto.WeightGrams
                     });
                 }
             }
@@ -211,6 +213,7 @@ public static class PresetEndpoints
                             Title = itemDto.Title.Trim(),
                             Quantity = itemDto.Quantity > 0 ? itemDto.Quantity : 1,
                             Tag = itemDto.Tag?.Trim(),
+                            WeightGrams = itemDto.WeightGrams,
                             CreatedAt = DateTime.UtcNow
                         });
                     }
@@ -286,7 +289,8 @@ public static class PresetEndpoints
                     i.Section,
                     i.Title,
                     i.Quantity,
-                    i.Tag
+                    i.Tag,
+                    i.WeightGrams
                 )).ToList()
             );
 

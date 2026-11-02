@@ -212,8 +212,6 @@ public class WeatherIntelligenceService : IWeatherIntelligenceService
         );
     }
 
-    // ── Private helpers ──────────────────────────────────────────────────
-
     private static List<WeatherRepackForecastDeltaItemDto> DetectDeltas(
         List<ExternalDailyForecastItemDto> forecasts,
         Dictionary<DateOnly, TripWeatherForecastCache> cached)

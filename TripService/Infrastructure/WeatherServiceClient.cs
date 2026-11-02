@@ -18,17 +18,20 @@ public class WeatherServiceClient : IWeatherServiceClient
 
     public WeatherServiceClient(HttpClient http) => _http = http;
 
-    public Task<ExternalTripDailyForecastResponse?> GetDailyForecastAsync(
+    public async Task<ExternalTripDailyForecastResponse?> GetDailyForecastAsync(
         string city,
         string country,
         DateOnly departDate,
         DateOnly returnDate,
         CancellationToken ct = default)
     {
-        var url = $"/daily?city={Uri.EscapeDataString(city)}" +
+        var url = $"/weather/daily?city={Uri.EscapeDataString(city)}" +
                   $"&country={Uri.EscapeDataString(country)}" +
                   $"&departDate={departDate:yyyy-MM-dd}" +
                   $"&returnDate={returnDate:yyyy-MM-dd}";
-        return _http.GetFromJsonAsync<ExternalTripDailyForecastResponse>(url, ct);
+
+        var response = await _http.GetAsync(url, ct);
+        if (!response.IsSuccessStatusCode) return null;
+        return await response.Content.ReadFromJsonAsync<ExternalTripDailyForecastResponse>(cancellationToken: ct);
     }
 }

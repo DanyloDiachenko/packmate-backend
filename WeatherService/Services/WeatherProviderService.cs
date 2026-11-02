@@ -28,7 +28,7 @@ public class OpenMeteoWeatherService : IWeatherProviderService
         var weatherData = await _http.GetFromJsonAsync<OpenMeteoApiResponse>(weatherUrl, ct);
 
         var currentTemp = weatherData?.Current?.Temperature2m ?? 20.0;
-        var maxRainChance = weatherData?.Daily?.PrecipitationProbabilityMax?.DefaultIfEmpty(0).Max() ?? 0;
+        var maxRainChance = weatherData?.Daily?.PrecipitationProbabilityMax?.Select(v => v ?? 0).DefaultIfEmpty(0).Max() ?? 0;
         var hasRain = maxRainChance > 40;
 
         var condition = DecodeWeatherCode(weatherData?.Current?.WeatherCode ?? 0);
@@ -65,24 +65,24 @@ public class OpenMeteoWeatherService : IWeatherProviderService
         var weatherData = await _http.GetFromJsonAsync<OpenMeteoApiResponse>(weatherUrl, ct);
 
         var times = weatherData?.Daily?.Time ?? new List<string>();
-        var codes = weatherData?.Daily?.WeatherCode ?? new List<int>();
-        var maxTemps = weatherData?.Daily?.Temperature2mMax ?? new List<double>();
-        var minTemps = weatherData?.Daily?.Temperature2mMin ?? new List<double>();
-        var rainProbs = weatherData?.Daily?.PrecipitationProbabilityMax ?? new List<int>();
-        var uvIndices = weatherData?.Daily?.UvIndexMax ?? new List<double>();
-        var windSpeeds = weatherData?.Daily?.WindSpeed10mMax ?? new List<double>();
+        var codes = weatherData?.Daily?.WeatherCode ?? new List<int?>();
+        var maxTemps = weatherData?.Daily?.Temperature2mMax ?? new List<double?>();
+        var minTemps = weatherData?.Daily?.Temperature2mMin ?? new List<double?>();
+        var rainProbs = weatherData?.Daily?.PrecipitationProbabilityMax ?? new List<int?>();
+        var uvIndices = weatherData?.Daily?.UvIndexMax ?? new List<double?>();
+        var windSpeeds = weatherData?.Daily?.WindSpeed10mMax ?? new List<double?>();
 
         var forecastMap = new Dictionary<DateOnly, DailyForecastItemDto>();
         for (var i = 0; i < times.Count; i++)
         {
             if (DateOnly.TryParse(times[i], out var date))
             {
-                var code = i < codes.Count ? codes[i] : 0;
-                var high = i < maxTemps.Count ? (int)Math.Round(maxTemps[i]) : 20;
-                var low = i < minTemps.Count ? (int)Math.Round(minTemps[i]) : 12;
-                var rain = i < rainProbs.Count ? rainProbs[i] : 0;
-                var uv = i < uvIndices.Count ? (int)Math.Round(uvIndices[i]) : 0;
-                var wind = i < windSpeeds.Count ? (int)Math.Round(windSpeeds[i]) : 0;
+                var code = i < codes.Count ? codes[i] ?? 0 : 0;
+                var high = i < maxTemps.Count ? (int)Math.Round(maxTemps[i] ?? 20.0) : 20;
+                var low = i < minTemps.Count ? (int)Math.Round(minTemps[i] ?? 12.0) : 12;
+                var rain = i < rainProbs.Count ? rainProbs[i] ?? 0 : 0;
+                var uv = i < uvIndices.Count ? (int)Math.Round(uvIndices[i] ?? 0.0) : 0;
+                var wind = i < windSpeeds.Count ? (int)Math.Round(windSpeeds[i] ?? 0.0) : 0;
 
                 forecastMap[date] = new DailyForecastItemDto(
                     Date: date,
@@ -135,7 +135,8 @@ public class OpenMeteoWeatherService : IWeatherProviderService
         return new TripDailyForecastResponse(
             City: location.Name,
             Country: location.Country ?? country ?? "Unknown",
-            Forecasts: dailyList
+            Forecasts: dailyList,
+            FetchedAt: DateTime.UtcNow
         );
     }
 
@@ -192,10 +193,10 @@ public record CurrentWeather(
 );
 public record DailyWeather(
     [property: JsonPropertyName("time")] List<string>? Time,
-    [property: JsonPropertyName("weather_code")] List<int>? WeatherCode,
-    [property: JsonPropertyName("temperature_2m_max")] List<double>? Temperature2mMax,
-    [property: JsonPropertyName("temperature_2m_min")] List<double>? Temperature2mMin,
-    [property: JsonPropertyName("precipitation_probability_max")] List<int>? PrecipitationProbabilityMax,
-    [property: JsonPropertyName("uv_index_max")] List<double>? UvIndexMax,
-    [property: JsonPropertyName("wind_speed_10m_max")] List<double>? WindSpeed10mMax
+    [property: JsonPropertyName("weather_code")] List<int?>? WeatherCode,
+    [property: JsonPropertyName("temperature_2m_max")] List<double?>? Temperature2mMax,
+    [property: JsonPropertyName("temperature_2m_min")] List<double?>? Temperature2mMin,
+    [property: JsonPropertyName("precipitation_probability_max")] List<int?>? PrecipitationProbabilityMax,
+    [property: JsonPropertyName("uv_index_max")] List<double?>? UvIndexMax,
+    [property: JsonPropertyName("wind_speed_10m_max")] List<double?>? WindSpeed10mMax
 );

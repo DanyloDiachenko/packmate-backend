@@ -2,6 +2,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 COPY ["NotificationService/NotificationService.csproj", "NotificationService/"]
+COPY ["ReadyRoam.Common/ReadyRoam.Common.csproj", "ReadyRoam.Common/"]
 RUN dotnet restore "NotificationService/NotificationService.csproj"
 
 COPY . .

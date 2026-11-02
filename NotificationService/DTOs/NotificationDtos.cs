@@ -39,6 +39,3 @@ public record CreateNotificationRequestDto(
     bool SendPush = true
 );
 
-public record ErrorResponse(
-    string Message
-);

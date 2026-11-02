@@ -1,12 +1,16 @@
+using ReadyRoam.Common.DTOs;
 using System.Security.Claims;
 using FluentValidation;
+using Google.Apis.Auth;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using UserService.DTOs;
 using UserService.Data;
 using UserService.Services;
 using UserService.Entities;
+using ReadyRoam.Common.Extensions;
 using UserService.Extensions;
 
 namespace UserService.Endpoints;
@@ -16,6 +20,71 @@ public static class AuthEndpoints
     public static RouteGroupBuilder MapAuthEndpoints(this RouteGroupBuilder group)
     {
         group.WithTags("Authentication");
+
+        group.MapPost("/google", async (
+            GoogleSignInRequest request,
+            UserDbContext db,
+            ITokenService tokenService,
+            IConfiguration config,
+            CancellationToken ct
+        ) =>
+        {
+            var clientId = config["Google:ClientId"];
+            if (string.IsNullOrEmpty(clientId))
+                return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                    detail: "Google sign-in is not configured.");
+
+            GoogleJsonWebSignature.Payload payload;
+            try
+            {
+                payload = await GoogleJsonWebSignature.ValidateAsync(
+                    request.IdToken,
+                    new GoogleJsonWebSignature.ValidationSettings
+                    {
+                        Audience = new[] { clientId }
+                    });
+            }
+            catch (InvalidJwtException)
+            {
+                return Results.BadRequest(new ErrorResponse("Invalid or expired Google ID token."));
+            }
+
+            var email = payload.Email.Trim().ToLowerInvariant();
+            var googleId = payload.Subject;
+
+            var user = await db.Users.FirstOrDefaultAsync(
+                u => u.GoogleId == googleId || u.Email == email, ct);
+
+            if (user == null)
+            {
+                user = new User
+                {
+                    FirstName = payload.GivenName?.Trim() ?? string.Empty,
+                    LastName = payload.FamilyName?.Trim() ?? string.Empty,
+                    Email = email,
+                    PasswordHash = string.Empty,
+                    IsEmailConfirmed = true,
+                    GoogleId = googleId,
+                    CreatedAt = DateTime.UtcNow
+                };
+                db.Users.Add(user);
+            }
+            else if (user.GoogleId == null)
+            {
+                user.GoogleId = googleId;
+            }
+
+            await db.SaveChangesAsync(ct);
+
+            var token = tokenService.GenerateToken(user);
+            return Results.Ok(new AuthResponse(token, user.Id, user.Email));
+        })
+        .WithName("GoogleSignIn")
+        .WithSummary("Sign in or register via Google ID token")
+        .WithDescription("Validates a Google ID token from the mobile client, creates or links an account, and returns a JWT.")
+        .Produces<AuthResponse>(StatusCodes.Status200OK)
+        .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         group.MapPost("/sign-up", async (
             SignUpRequest request,
@@ -283,6 +352,8 @@ public static class AuthEndpoints
         group.MapPost("/profile", async (
             UserDbContext db,
             ClaimsPrincipal userClaims,
+            IHttpClientFactory httpClientFactory,
+            HttpContext httpContext,
             CancellationToken ct
         ) =>
         {
@@ -294,7 +365,23 @@ public static class AuthEndpoints
                 return Results.Unauthorized();
             }
 
-            return Results.Ok(new UserProfileResponse(user.Id, user.FirstName, user.LastName, user.Email, user.CreatedAt));
+            AiQuotaDto? aiQuota = null;
+            try
+            {
+                var aiClient = httpClientFactory.CreateClient("AIService");
+                var authHeader = httpContext.Request.Headers.Authorization.ToString();
+                if (!string.IsNullOrEmpty(authHeader))
+                    aiClient.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", authHeader);
+
+                var quotaResponse = await aiClient.GetFromJsonAsync<AiQuotaServiceResponse>("/ai/quota", ct);
+                if (quotaResponse != null)
+                    aiQuota = new AiQuotaDto(quotaResponse.Tier, quotaResponse.MonthlyCredits, quotaResponse.CreditsUsed, quotaResponse.CreditsRemaining, quotaResponse.ResetsAt);
+            }
+            catch
+            {
+            }
+
+            return Results.Ok(new UserProfileResponse(user.Id, user.FirstName, user.LastName, user.Email, user.IsPro, user.CreatedAt, aiQuota));
         })
         .RequireAuthorization()
         .WithName("GetUserProfile")
@@ -329,7 +416,7 @@ public static class AuthEndpoints
             user.LastName = request.LastName.Trim();
             await db.SaveChangesAsync(ct);
 
-            return Results.Ok(new UserProfileResponse(user.Id, user.FirstName, user.LastName, user.Email, user.CreatedAt));
+            return Results.Ok(new UserProfileResponse(user.Id, user.FirstName, user.LastName, user.Email, user.IsPro, user.CreatedAt));
         })
         .RequireAuthorization()
         .WithName("UpdateUserProfile")

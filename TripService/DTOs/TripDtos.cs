@@ -12,10 +12,14 @@ namespace TripService.DTOs;
 
 
 public record CreateTripRequest(
-    Destination Destination,
+    Destination? Destination,
     DateOnly DepartDate,
     DateOnly ReturnDate,
-    List<string> Tags
+    List<string> Tags,
+    List<CreateLuggageRequest>? Luggage = null,
+    string TripType = TripTypes.Single,
+    string? Name = null,
+    List<TripStopRequest>? Stops = null
 );
 
 
@@ -31,7 +35,8 @@ public record UpdateTripRequest(
     DateOnly DepartDate,
     DateOnly ReturnDate,
     List<string>? Tags,
-    bool? IsArchived = null
+    bool? IsArchived = null,
+    string? Name = null
 );
 
 
@@ -59,7 +64,11 @@ public record TripResponse(
     DateOnly ReturnDate,
     List<string> Tags,
     bool IsArchived,
-    DateTime CreatedAt
+    DateTime CreatedAt,
+    bool HasLuggageConfig = false,
+    string TripType = TripTypes.Single,
+    string? Name = null,
+    List<TripStopResponse>? Stops = null
 );
 
 
@@ -76,4 +85,3 @@ public record PaginatedTripsResponse(
 
 
 
-public record ErrorResponse(string Message);
