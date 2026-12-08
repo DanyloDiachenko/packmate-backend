@@ -232,11 +232,6 @@ public static class TripEndpoints
 
             var userId = userClaims.GetUserId();
 
-            if (await conflictChecker.HasOverlapAsync(userId, request.DepartDate, request.ReturnDate, ct: ct))
-            {
-                return Results.BadRequest(new ErrorResponse("Trip dates overlap with an existing trip. Multiple trips cannot cover the same date range."));
-            }
-
             var authHeader = httpContext.Request.Headers.Authorization.ToString();
             var presetClient = httpFactory.CreateClient("PresetService");
             if (!string.IsNullOrEmpty(authHeader))
@@ -263,18 +258,87 @@ public static class TripEndpoints
                 return Results.NotFound(new ErrorResponse("Selected preset was not found."));
             }
 
+            var isMulti = request.TripType == TripTypes.Multi;
+
+            DateOnly effectiveDepartDate;
+            DateOnly effectiveReturnDate;
+            Destination effectiveDestination;
+
+            if (isMulti)
+            {
+                if (request.Stops == null || request.Stops.Count < 2)
+                    return Results.UnprocessableEntity(
+                        TripValidationError.For("stops", "Multi-destination trip requires at least 2 stops"));
+
+                effectiveDepartDate = request.Stops[0].ArrivalDate;
+                effectiveReturnDate = request.Stops[^1].DepartureDate;
+                effectiveDestination = request.Stops[0].Destination;
+            }
+            else
+            {
+                if (request.Destination == null)
+                    return Results.ValidationProblem(new Dictionary<string, string[]>
+                    {
+                        ["destination"] = ["Destination is required for single-destination trips"]
+                    });
+                effectiveDepartDate = request.DepartDate;
+                effectiveReturnDate = request.ReturnDate;
+                effectiveDestination = request.Destination;
+            }
+
+            if (await conflictChecker.HasOverlapAsync(userId, effectiveDepartDate, effectiveReturnDate, ct: ct))
+            {
+                return Results.BadRequest(new ErrorResponse("Trip dates overlap with an existing trip. Multiple trips cannot cover the same date range."));
+            }
+
             var trip = new Trip
             {
                 UserId = userId,
-                Destination = request.Destination!,
-                DepartDate = request.DepartDate,
-                ReturnDate = request.ReturnDate,
+                Destination = effectiveDestination,
+                DepartDate = effectiveDepartDate,
+                ReturnDate = effectiveReturnDate,
                 Tags = request.Tags ?? new List<string>(),
                 IsArchived = false,
+                TripType = isMulti ? TripTypes.Multi : TripTypes.Single,
+                Name = request.Name?.Trim(),
                 CreatedAt = DateTime.UtcNow
             };
 
             db.Trips.Add(trip);
+
+            if (isMulti)
+            {
+                var stops = request.Stops!.Select((s, idx) => new TripStop
+                {
+                    TripId = trip.Id,
+                    Position = idx,
+                    Destination = s.Destination,
+                    ArrivalDate = s.ArrivalDate,
+                    DepartureDate = s.DepartureDate,
+                    Tags = s.Tags ?? new List<string>(),
+                    CreatedAt = DateTime.UtcNow,
+                    UpdatedAt = DateTime.UtcNow
+                }).ToList();
+                db.TripStops.AddRange(stops);
+                trip.Stops = stops;
+            }
+
+            if (request.Luggage is { Count: > 0 })
+            {
+                trip.HasLuggageConfig = true;
+                var bags = request.Luggage.Select((l, idx) => new TripLuggage
+                {
+                    TripId = trip.Id,
+                    Type = l.Type,
+                    Name = string.IsNullOrWhiteSpace(l.Name) ? LuggageType.DefaultName(l.Type) : l.Name.Trim(),
+                    WeightLimitGrams = l.WeightLimitGrams,
+                    EmptyBagWeightGrams = l.EmptyBagWeightGrams,
+                    SortOrder = idx,
+                    CreatedAt = DateTime.UtcNow
+                }).ToList();
+                db.TripLuggages.AddRange(bags);
+            }
+
             await db.SaveChangesAsync(ct);
 
             if (preset.Categories != null && preset.Categories.Count > 0)
